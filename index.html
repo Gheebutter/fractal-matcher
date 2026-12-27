@@ -293,9 +293,17 @@ function runMatcher(){
   var maxI=Math.min(n-W-H,n-2*W);
   for(var i=0;i<=maxI;i++){ matches.push({i:i,c:corr(curN,norm(closes.slice(i,i+W)))}); }
   matches.sort(function(a,b){return b.c-a.c;});
-  var top=matches.slice(0,5).map(function(m){var base=closes[m.i+W-1];var end=closes[m.i+W-1+H];return {i:m.i,c:m.c,move:(end-base)/base};});
+  var picked=[];
+  for(var k=0;k<matches.length && picked.length<5;k++){
+    var m=matches[k], ok=true;
+    for(var j=0;j<picked.length;j++){
+      if(Math.abs(m.i-picked[j].i) < W){ ok=false; break; }
+    }
+    if(ok) picked.push(m);
+  }
+  var top=picked.map(function(m){var base=closes[m.i+W-1];var end=closes[m.i+W-1+H];return {i:m.i,c:m.c,move:(end-base)/base};});
   var proj=new Array(H).fill(0);
-  top.forEach(function(m){var base=closes[m.i+W-1];for(var k=1;k<=H;k++){proj[k-1]+=((closes[m.i+W-1+k]-base)/base)/top.length;}});
+  top.forEach(function(m){var base=closes[m.i+W-1];for(var k2=1;k2<=H;k2++){proj[k2-1]+=((closes[m.i+W-1+k2]-base)/base)/top.length;}});
   var lastClose=closes[n-1];
   var projPrices=proj.map(function(r){return lastClose*(1+r);});
   var finalMove=proj[H-1]*100;
@@ -305,7 +313,7 @@ function runMatcher(){
   var cls=finalMove>0?'up':'down';
   var step=stepOf(c),last=c[n-1];
   var pd=[{time:last.time,value:last.close}];
-  for(var k2=0;k2<H;k2++) pd.push({time:last.time+step*(k2+1),value:projPrices[k2]});
+  for(var k3=0;k3<H;k3++) pd.push({time:last.time+step*(k3+1),value:projPrices[k3]});
   state.projSeries.setData(pd);
   state.projLines.push(state.candleSeries.createPriceLine({price:projPrices[H-1],color:'#f59e0b',lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dotted,axisLabelVisible:true,title:'المتوقع'}));
   $('simVal').textContent=top[0].c.toFixed(2);
