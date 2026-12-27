@@ -169,7 +169,7 @@ function onCrosshair(param){
   tip.style.left=Math.max(4,left)+'px'; tip.style.top=Math.max(4,top)+'px';
 }
 
-function fetchJSON(url,timeout){
+function fetchText(url,timeout){
   return new Promise(function(resolve,reject){
     var ctrl=new AbortController();
     var t=setTimeout(function(){ctrl.abort();},timeout||20000);
@@ -177,28 +177,33 @@ function fetchJSON(url,timeout){
       clearTimeout(t);
       if(!r.ok) throw new Error('HTTP '+r.status);
       return r.text();
-    }).then(function(txt){
-      try{ resolve(JSON.parse(txt)); }catch(e){ reject(new Error('bad json')); }
-    }).catch(function(e){ clearTimeout(t); reject(e); });
+    }).then(resolve).catch(function(e){ clearTimeout(t); reject(e); });
   });
+}
+
+function extractJSON(txt){
+  try{ return JSON.parse(txt); }catch(e){}
+  try{ var j=JSON.parse(txt); if(j && typeof j.contents==='string') return JSON.parse(j.contents); }catch(e){}
+  var a=txt.indexOf('{'), b=txt.lastIndexOf('}');
+  if(a>=0 && b>a){ try{ return JSON.parse(txt.slice(a,b+1)); }catch(e){} }
+  return null;
 }
 
 function fetchYahoo(symbol,interval,range){
   var base='https://query1.finance.yahoo.com/v8/finance/chart/'+encodeURIComponent(symbol)+'?interval='+interval+'&range='+range+'&includePrePost=false';
   var enc=encodeURIComponent(base);
   var urls=[
+    'https://api.allorigins.win/get?url='+enc,
+    'https://r.jina.ai/'+base,
     'https://api.allorigins.win/raw?url='+enc,
-    base,
-    'https://api.allorigins.win/get?url='+enc
+    base
   ];
   var i=0;
   function next(){
     if(i>=urls.length) return Promise.reject(new Error('تعذر الاتصال بمصدر البيانات'));
     var u=urls[i++];
-    return fetchJSON(u).then(function(j){
-      if(j && typeof j.contents==='string'){
-        try{ j=JSON.parse(j.contents); }catch(e){ return next(); }
-      }
+    return fetchText(u).then(function(txt){
+      var j=extractJSON(txt);
       var res=j&&j.chart&&j.chart.result&&j.chart.result[0];
       if(res&&res.timestamp&&res.indicators&&res.indicators.quote&&res.indicators.quote[0]) return res;
       return next();
