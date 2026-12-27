@@ -1,4 +1,4 @@
-const CACHE='fpm-v4';
+const CACHE='fpm-v5';
 self.addEventListener('install',function(e){ self.skipWaiting(); });
 self.addEventListener('activate',function(e){
   e.waitUntil(caches.keys().then(function(keys){
