@@ -737,7 +737,8 @@ function loadData(){
     state.timeIndex={};
     for(var i=0;i<candles.length;i++) state.timeIndex[candles[i].time]=i;
     renderAll();
-    setStatus('تم — '+candles.length+' شمعة');
+    if(state.candleSeries) setStatus('تم — '+candles.length+' شمعة');
+    else setStatus('تم جلب البيانات لكن مكتبة الشارت لم تُحمّل — أعد التحميل',true);
   }).catch(function(e){
     setStatus('تعذر الجلب: '+(e&&e.message?e.message:'خطأ')+' — افتح الموقع المنشور (github.io) وليس المعاينة',true);
   });
