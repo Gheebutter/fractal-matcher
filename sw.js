@@ -1,4 +1,4 @@
-const CACHE='fpm-v1';
+const CACHE='fpm-v2';
 const ASSETS=[
   './',
   './index.html',
