@@ -194,6 +194,18 @@
 <script src="https://unpkg.com/lightweight-charts@4.1.0/dist/lightweight-charts.standalone.production.js"></script>
 <script>
 (function(){
+  window.__lwcReady = new Promise(function(resolve){
+    if(typeof LightweightCharts!=='undefined'){ resolve(); return; }
+    var s=document.createElement('script');
+    s.src='https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.0/dist/lightweight-charts.standalone.production.js';
+    s.onload=function(){ resolve(); };
+    s.onerror=function(){ resolve(); };
+    document.head.appendChild(s);
+  });
+})();
+</script>
+<script>
+(function(){
 'use strict';
 var $=function(id){return document.getElementById(id);};
 
@@ -548,6 +560,7 @@ function volumeProfile(candles,bins){
 
 function renderAll(){
   var c=state.candles;
+  if(!state.candleSeries){ setStatus('تعذر تحميل مكتبة الشارت',true); return; }
   state.candleSeries.setData(c.map(function(x){return {time:x.time,open:x.open,high:x.high,low:x.low,close:x.close};}));
   state.volSeries.setData(c.map(function(x){return {time:x.time,value:x.volume||0,color:x.close>=x.open?'rgba(34,197,94,0.35)':'rgba(239,68,68,0.35)'};}));
   clearLines(state.priceLines); clearLines(state.projLines);
@@ -930,10 +943,8 @@ renderHist();
 
 if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(function(){}); }
 
-initChart();
-initWorker();
-buildUI();
-loadData();
+function start(){ initChart(); initWorker(); buildUI(); loadData(); }
+if(window.__lwcReady){ window.__lwcReady.then(start); } else { start(); }
 })();
 </script>
 </body>
