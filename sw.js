@@ -1,9 +1,5 @@
-const CACHE='fpm-v2';
-const ASSETS=[
-  './',
-  './index.html',
-  'https://unpkg.com/lightweight-charts@4.1.0/dist/lightweight-charts.standalone.production.js'
-];
+const CACHE='fpm-v3';
+const ASSETS=['./','./index.html'];
 self.addEventListener('install',function(e){
   e.waitUntil(caches.open(CACHE).then(function(c){ return c.addAll(ASSETS).catch(function(){}); }));
   self.skipWaiting();
@@ -16,14 +12,21 @@ self.addEventListener('activate',function(e){
 });
 self.addEventListener('fetch',function(e){
   if(e.request.method!=='GET') return;
-  e.respondWith(
-    caches.match(e.request).then(function(r){
+  var url=new URL(e.request.url);
+  if(url.origin===location.origin){
+    e.respondWith(caches.match(e.request).then(function(r){
       if(r) return r;
       return fetch(e.request).then(function(resp){
         var copy=resp.clone();
         caches.open(CACHE).then(function(c){ c.put(e.request,copy); });
         return resp;
       }).catch(function(){ return r; });
-    })
-  );
+    }));
+  } else {
+    e.respondWith(fetch(e.request).then(function(resp){
+      var copy=resp.clone();
+      caches.open(CACHE).then(function(c){ c.put(e.request,copy); });
+      return resp;
+    }).catch(function(){ return caches.match(e.request); }));
+  }
 });
