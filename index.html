@@ -119,6 +119,9 @@
     <button class="chip" id="tAlert">تنبيه</button>
     <button class="chip" id="tTheme">ثيم</button>
     <button class="chip" id="tFull">ملء الشاشة</button>
+    <button class="chip" id="tLang">EN</button>
+    <button class="chip" id="tLine">خط أفقي</button>
+    <button class="chip" id="tClear">مسح الرسم</button>
   </div>
   <div class="row" style="margin-top:8px;">
     <div class="slider-row"><label>تحديث تلقائي</label>
@@ -133,6 +136,11 @@
   <div class="btns" style="margin-top:8px;">
     <button id="expBtn">تصدير النتيجة JSON</button>
   </div>
+</div>
+
+<div class="card">
+  <div class="muted">Volume Profile</div>
+  <div id="vpOut" class="muted" style="margin-top:6px;">—</div>
 </div>
 
 <div class="card">
@@ -200,7 +208,7 @@ var TF={
 };
 var CHIPS=['EURUSD=X','GBPUSD=X','USDJPY=X','GC=F','BTC-USD','ETH-USD'];
 
-var state={symbol:'EURUSD=X',tf:'1h',candles:[],window:20,horizon:40,scale:1,chart:null,candleSeries:null,volSeries:null,projSeries:null,fanSeries:[],ema20:null,ema50:null,bbUp:null,bbLo:null,priceLines:[],projLines:[],timeIndex:{},el:null,ema20On:false,ema50On:false,bbOn:false,mirror:false,useDTW:false,alerts:false,alertTh:0.9,theme:'dark',autoRef:0,hist:[]};
+var state={symbol:'EURUSD=X',tf:'1h',candles:[],window:20,horizon:40,scale:1,chart:null,candleSeries:null,volSeries:null,projSeries:null,fanSeries:[],ema20:null,ema50:null,bbUp:null,bbLo:null,priceLines:[],projLines:[],drawLines:[],timeIndex:{},el:null,ema20On:false,ema50On:false,bbOn:false,mirror:false,useDTW:false,alerts:false,alertTh:0.9,theme:'dark',autoRef:0,hist:[],lang:'ar',drawMode:false,worker:null};
 
 function isNum(s){return typeof s==='string' && /^-?\d+(\.\d+)?$/.test(s.trim());}
 function fmtTime(t){var d=new Date(t*1000);var p=function(n){return n<10?'0'+n:''+n;};return d.getFullYear()+'/'+p(d.getMonth()+1)+'/'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes());}
@@ -230,7 +238,16 @@ function initChart(){
     state.fanSeries.push(state.chart.addLineSeries({color:'rgba(245,158,11,0.22)',lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dotted,crosshairMarkerVisible:false}));
   }
   state.chart.subscribeCrosshairMove(onCrosshair);
+  state.chart.subscribeClick(onChartClick);
   if(window.ResizeObserver){ new ResizeObserver(function(){ state.chart.applyOptions({width:el.clientWidth,height:el.clientHeight}); }).observe(el); }
+}
+
+function onChartClick(param){
+  if(!state.drawMode || !param || !param.point) return;
+  var price=state.candleSeries.coordinateToPrice(param.point.y);
+  if(price==null) return;
+  var pl=state.candleSeries.createPriceLine({price:price,color:'#e879f9',lineWidth:1,lineStyle:LightweightCharts.LineStyle.Solid,axisLabelVisible:true,title:''});
+  state.drawLines.push(pl);
 }
 
 function onCrosshair(param){
@@ -508,6 +525,27 @@ function matchFor(closes,W,H,mirror,useDTW,scale){
   return {top:top,proj:proj,paths:paths,bias:Math.round(up/top.length*100),finalMove:proj[H-1]*100};
 }
 
+function volumeProfile(candles,bins){
+  var min=Infinity,max=-Infinity;
+  for(var i=0;i<candles.length;i++){ if(candles[i].low<min)min=candles[i].low; if(candles[i].high>max)max=candles[i].high; }
+  if(!isFinite(min)||!isFinite(max)||max===min) return null;
+  var step=(max-min)/bins, vols=new Array(bins).fill(0);
+  for(var i2=0;i2<candles.length;i2++){
+    var c=candles[i2];
+    var idx=Math.floor(((c.high+c.low)/2-min)/step);
+    if(idx<0)idx=0; if(idx>=bins)idx=bins-1;
+    vols[idx]+=c.volume||0;
+  }
+  var total=0; for(var j=0;j<bins;j++) total+=vols[j];
+  if(total<=0) return null;
+  var poc=0; for(var j2=1;j2<bins;j2++){ if(vols[j2]>vols[poc]) poc=j2; }
+  var sorted=vols.map(function(v,i){return {v:v,i:i};}).sort(function(a,b){return b.v-a.v;});
+  var acc=0, va=[];
+  for(var k=0;k<sorted.length && acc<total*0.7;k++){ acc+=sorted[k].v; va.push(sorted[k].i); }
+  var vah=Math.max.apply(null,va), val=Math.min.apply(null,va);
+  return {poc:min+(poc+0.5)*step, vah:min+(vah+1)*step, val:min+val*step};
+}
+
 function renderAll(){
   var c=state.candles;
   state.candleSeries.setData(c.map(function(x){return {time:x.time,open:x.open,high:x.high,low:x.low,close:x.close};}));
@@ -529,17 +567,17 @@ function renderAll(){
   $('rsiVal').textContent=rv!=null?rv.toFixed(1):'—';
   var a=atr(c,14); var av=null; for(var i2=a.length-1;i2>=0;i2--){ if(a[i2]!=null){av=a[i2];break;} }
   $('atrVal').textContent=av!=null?av.toFixed(5):'—';
+  var vp=volumeProfile(c,24);
+  if(vp){ $('vpOut').textContent='POC: '+vp.poc.toFixed(4)+' — VAH: '+vp.vah.toFixed(4)+' — VAL: '+vp.val.toFixed(4); }
+  else $('vpOut').textContent='—';
   runMatcher();
   state.chart.timeScale().fitContent();
 }
 
-function runMatcher(){
+function applyMatch(res){
   var c=state.candles;
-  if(!c.length) return;
   var closes=c.map(function(x){return x.close;});
   var W=state.window,H=state.horizon;
-  clearLines(state.projLines);
-  var res=matchFor(closes,W,H,state.mirror,state.useDTW,state.scale);
   if(!res){ $('matchOut').innerHTML='<span class="err">البيانات قليلة لهذا الإعداد.</span>'; state.projSeries.setData([]); return; }
   var top=res.top, proj=res.proj, bias=res.bias, finalMove=res.finalMove;
   var n=closes.length, lastClose=closes[n-1], last=c[n-1];
@@ -578,6 +616,20 @@ function runMatcher(){
     try{ if(Notification.permission==='granted') new Notification('تشابه قوي: '+top[0].c.toFixed(2),{body:state.symbol+' — '+dir+' '+finalMove.toFixed(2)+'%'}); }catch(e){}
   }
   pushHistory(top[0].c,bias,dir,finalMove);
+}
+
+function runMatcher(){
+  var c=state.candles;
+  if(!c.length) return;
+  var closes=c.map(function(x){return x.close;});
+  var W=state.window,H=state.horizon;
+  clearLines(state.projLines);
+  if(state.worker){
+    state.worker.onmessage=function(e){ applyMatch(e.data); };
+    state.worker.postMessage({closes:closes,W:W,H:H,mirror:state.mirror,useDTW:state.useDTW,scale:state.scale});
+  } else {
+    applyMatch(matchFor(closes,W,H,state.mirror,state.useDTW,state.scale));
+  }
 }
 
 function multiScale(closes,H){
@@ -696,6 +748,83 @@ function parseCSV(text){
   return out;
 }
 
+var i18n={
+ 'مطابقة أنماط الفركتال':'Fractal Pattern Matching',
+ 'الرمز (Yahoo / Binance)':'Symbol (Yahoo / Binance)',
+ 'جلب البيانات':'Fetch data',
+ 'هيرست H':'Hurst H',
+ 'أقوى تشابه':'Best similarity',
+ 'الميل':'Bias',
+ 'الحركة المتوقعة':'Expected move',
+ 'أدنى/أعلى متوقع':'Min/Max expected',
+ 'طول النموذج':'Pattern length',
+ 'الأفق':'Horizon',
+ 'مقياس المطابقة':'Match scale',
+ 'إعادة التحليل':'Re-analyze',
+ 'مطابقة معكوسة':'Mirror match',
+ 'تنبيه':'Alert',
+ 'ثيم':'Theme',
+ 'ملء الشاشة':'Fullscreen',
+ 'خط أفقي':'Horizontal line',
+ 'مسح الرسم':'Clear drawings',
+ 'تحديث تلقائي':'Auto refresh',
+ 'إيقاف':'Off',
+ 'دقيقة':'1 min',
+ '5 دقائق':'5 min',
+ 'عتبة التنبيه':'Alert threshold',
+ 'تصدير النتيجة JSON':'Export result JSON',
+ 'الاختبار الخلفي (Backtest)':'Backtest',
+ 'تشغيل الاختبار':'Run backtest',
+ 'مونت كارلو (200 مسار)':'Monte Carlo (200 paths)',
+ 'تشغيل مونت كارلو':'Run Monte Carlo',
+ 'تحليل متعدد الأطوال':'Multi-scale analysis',
+ 'حاسبة المخاطر':'Risk calculator',
+ 'الرصيد':'Balance',
+ 'المخاطرة %':'Risk %',
+ 'الدخول':'Entry',
+ 'وقف الخسارة':'Stop loss',
+ 'احسب':'Calculate',
+ 'سجل التحليلات':'Analysis history',
+ 'بديل: لصق CSV يدوياً':'Alternative: paste CSV manually',
+ 'تحليل CSV':'Analyze CSV',
+ 'أداة مطابقة أنماط — احتمال لا يقين. ليست نصيحة استثمارية.':'Pattern matching tool — probability, not certainty. Not investment advice.',
+ 'الحالي':'Current',
+ 'المتوقع':'Expected',
+ 'استمراري':'Persistent',
+ 'ارتدادي':'Mean-reverting',
+ 'عشوائي':'Random',
+ 'صاعد':'Up',
+ 'هابط':'Down',
+ 'فتح':'Open',
+ 'أعلى':'High',
+ 'أدنى':'Low',
+ 'إغلاق':'Close',
+ 'التغير':'Change',
+ 'المدى':'Range',
+ 'الحجم':'Volume',
+ 'بيانات قليلة':'Not enough data',
+ 'جارٍ جلب البيانات...':'Fetching data...',
+ 'تم':'Done'
+};
+function applyLang(lang){
+  var walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,null,false);
+  var nodes=[];
+  while(walker.nextNode()) nodes.push(walker.currentNode);
+  nodes.forEach(function(n){
+    var raw=n.nodeValue;
+    var t=raw.trim();
+    if(!t) return;
+    if(lang==='en'){
+      if(i18n[t]) n.nodeValue=raw.replace(t,i18n[t]);
+    } else {
+      for(var k in i18n){ if(i18n[k]===t){ n.nodeValue=raw.replace(t,k); break; } }
+    }
+  });
+  state.lang=lang;
+  document.documentElement.lang=lang==='en'?'en':'ar';
+  document.documentElement.dir=lang==='en'?'ltr':'rtl';
+}
+
 function buildUI(){
   var chips=$('chips');
   CHIPS.forEach(function(s){
@@ -748,6 +877,13 @@ $('tFull').addEventListener('click',function(){
   if(document.fullscreenElement) document.exitFullscreen();
   else if(el.requestFullscreen) el.requestFullscreen();
 });
+$('tLang').addEventListener('click',function(){
+  var next=state.lang==='ar'?'en':'ar';
+  applyLang(next);
+  this.textContent=next==='ar'?'EN':'AR';
+});
+$('tLine').addEventListener('click',function(){ state.drawMode=!state.drawMode; this.classList.toggle('active',state.drawMode); });
+$('tClear').addEventListener('click',function(){ clearLines(state.drawLines); });
 $('autoRef').addEventListener('change',function(){
   state.autoRef=parseInt($('autoRef').value,10);
   if(state._timer) clearInterval(state._timer);
@@ -768,6 +904,21 @@ $('rGo').addEventListener('click',function(){
 $('btGo').addEventListener('click',backtest);
 $('mcGo').addEventListener('click',monteCarlo);
 
+function initWorker(){
+  try{
+    var code=[
+      'function norm(a){var m=0,i;for(i=0;i<a.length;i++)m+=a[i];m/=a.length;var v=0;for(i=0;i<a.length;i++){var d=a[i]-m;v+=d*d;}v/=a.length;var sd=Math.sqrt(v)||1;return a.map(function(x){return (x-m)/sd;});}',
+      'function corr(a,b){var s=0;for(var i=0;i<a.length;i++)s+=a[i]*b[i];return s/a.length;}',
+      'function dtw(a,b){var n=a.length,m=b.length;var prev=new Array(m+1).fill(Infinity),cur=new Array(m+1).fill(Infinity);prev[0]=0;for(var i=1;i<=n;i++){cur[0]=Infinity;for(var j=1;j<=m;j++){var cost=Math.abs(a[i-1]-b[j-1]);cur[j]=cost+Math.min(prev[j],cur[j-1],prev[j-1]);}var tmp=prev;prev=cur;cur=tmp;}return prev[m];}',
+      'function resampleTo(arr,targetLen){var n=arr.length;if(n===targetLen)return arr.slice();if(n<2)return new Array(targetLen).fill(arr[0]||0);var out=[];for(var i=0;i<targetLen;i++){var pos=i*(n-1)/(targetLen-1);var lo=Math.floor(pos),hi=Math.ceil(pos),frac=pos-lo;out.push(arr[lo]*(1-frac)+arr[hi]*frac);}return out;}',
+      'function matchFor(closes,W,H,mirror,useDTW,scale){scale=scale||1;var n=closes.length;var sW=Math.round(W*scale),sH=Math.round(H*scale);if(n<sW*3+sH)return null;var cur=closes.slice(n-W,n),curN=norm(cur),matches=[];var maxI=Math.min(n-sW-sH,n-2*sW);for(var i=0;i<=maxI;i++){var seg=closes.slice(i,i+sW);var segR=resampleTo(seg,W);var segN=norm(segR);var sim,sign=1;if(useDTW){sim=Math.exp(-dtw(curN,segN)/W);}else{var c=corr(curN,segN);if(mirror){sim=Math.abs(c);sign=c>=0?1:-1;}else{sim=c;}}matches.push({i:i,c:sim,sign:sign});}matches.sort(function(a,b){return b.c-a.c;});var picked=[];for(var k=0;k<matches.length&&picked.length<5;k++){var m=matches[k],ok=true;for(var j=0;j<picked.length;j++){if(Math.abs(m.i-picked[j].i)<sW){ok=false;break;}}if(ok)picked.push(m);}var top=picked.map(function(m){var base=closes[m.i+sW-1];var end=closes[m.i+sW-1+sH];return {i:m.i,c:m.c,move:((end-base)/base)*m.sign};});var paths=[];top.forEach(function(m){var base=closes[m.i+sW-1],path=[];for(var k2=1;k2<=sH;k2++)path.push(((closes[m.i+sW-1+k2]-base)/base)*m.sign);paths.push(resampleTo(path,H));});var proj=new Array(H).fill(0);paths.forEach(function(p){for(var k3=0;k3<H;k3++)proj[k3]+=p[k3]/paths.length;});var up=top.filter(function(m){return m.move>0;}).length;return {top:top,proj:proj,paths:paths,bias:Math.round(up/top.length*100),finalMove:proj[H-1]*100};}',
+      'onmessage=function(e){var d=e.data;var res=matchFor(d.closes,d.W,d.H,d.mirror,d.useDTW,d.scale);postMessage(res);};'
+    ].join('\n');
+    var blob=new Blob([code],{type:'application/javascript'});
+    state.worker=new Worker(URL.createObjectURL(blob));
+  }catch(e){ state.worker=null; }
+}
+
 try{
   var icon='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="96" fill="#0b1220"/><polyline points="40,380 120,300 200,340 280,180 360,240 440,90" fill="none" stroke="#3b82f6" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/></svg>');
   var manifest={name:'مطابقة أنماط الفركتال',short_name:'فركتال',start_url:'.',display:'standalone',background_color:'#0b1220',theme_color:'#0b1220',icons:[{src:icon,sizes:'512x512',type:'image/svg+xml'}]};
@@ -780,6 +931,7 @@ renderHist();
 if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(function(){}); }
 
 initChart();
+initWorker();
 buildUI();
 loadData();
 })();
