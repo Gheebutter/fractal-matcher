@@ -57,7 +57,7 @@
 <body>
 
 <h1>مطابقة أنماط الفركتال</h1>
-<div class="sub">شارت احترافي + جلب تلقائي + هيرست + مطابقة أنماط + تحليل متعدد الأطوال + اختبار خلفي.</div>
+<div class="sub">شارت احترافي + جلب تلقائي + هيرست + مطابقة أنماط + تحليل متعدد الأطوال + اختبار خلفي + مونت كارلو.</div>
 
 <div class="card">
   <div class="row">
@@ -97,6 +97,15 @@
     <div class="slider-row"><label>طول النموذج <span class="val" id="wv">20</span></label><input type="range" id="ws" min="10" max="120" value="20"></div>
     <div class="slider-row"><label>الأفق <span class="val" id="hv">40</span></label><input type="range" id="hs" min="5" max="200" value="40"></div>
   </div>
+  <div class="row" style="margin-top:8px;">
+    <div class="slider-row"><label>مقياس المطابقة</label>
+      <select id="scaleSel">
+        <option value="0.5">0.5x — مصغّر</option>
+        <option value="1" selected>1x — عادي</option>
+        <option value="2">2x — مكبّر</option>
+      </select>
+    </div>
+  </div>
   <div class="btns" style="margin-top:8px;"><button id="go">إعادة التحليل</button></div>
 </div>
 
@@ -130,6 +139,12 @@
   <div class="muted">الاختبار الخلفي (Backtest)</div>
   <div class="btns" style="margin-top:6px;"><button id="btGo">تشغيل الاختبار</button></div>
   <div id="btOut" class="muted" style="margin-top:6px;">—</div>
+</div>
+
+<div class="card">
+  <div class="muted">مونت كارلو (200 مسار)</div>
+  <div class="btns" style="margin-top:6px;"><button id="mcGo">تشغيل مونت كارلو</button></div>
+  <div id="mcOut" class="muted" style="margin-top:6px;">—</div>
 </div>
 
 <div class="card">
@@ -185,7 +200,7 @@ var TF={
 };
 var CHIPS=['EURUSD=X','GBPUSD=X','USDJPY=X','GC=F','BTC-USD','ETH-USD'];
 
-var state={symbol:'EURUSD=X',tf:'1h',candles:[],window:20,horizon:40,chart:null,candleSeries:null,volSeries:null,projSeries:null,fanSeries:[],ema20:null,ema50:null,bbUp:null,bbLo:null,priceLines:[],projLines:[],timeIndex:{},el:null,ema20On:false,ema50On:false,bbOn:false,mirror:false,useDTW:false,alerts:false,alertTh:0.9,theme:'dark',autoRef:0,hist:[]};
+var state={symbol:'EURUSD=X',tf:'1h',candles:[],window:20,horizon:40,scale:1,chart:null,candleSeries:null,volSeries:null,projSeries:null,fanSeries:[],ema20:null,ema50:null,bbUp:null,bbLo:null,priceLines:[],projLines:[],timeIndex:{},el:null,ema20On:false,ema50On:false,bbOn:false,mirror:false,useDTW:false,alerts:false,alertTh:0.9,theme:'dark',autoRef:0,hist:[]};
 
 function isNum(s){return typeof s==='string' && /^-?\d+(\.\d+)?$/.test(s.trim());}
 function fmtTime(t){var d=new Date(t*1000);var p=function(n){return n<10?'0'+n:''+n;};return d.getFullYear()+'/'+p(d.getMonth()+1)+'/'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes());}
@@ -325,6 +340,19 @@ function resample(candles,factor){
   return out;
 }
 
+function resampleTo(arr,targetLen){
+  var n=arr.length;
+  if(n===targetLen) return arr.slice();
+  if(n<2) return new Array(targetLen).fill(arr[0]||0);
+  var out=[];
+  for(var i=0;i<targetLen;i++){
+    var pos=i*(n-1)/(targetLen-1);
+    var lo=Math.floor(pos), hi=Math.ceil(pos), frac=pos-lo;
+    out.push(arr[lo]*(1-frac)+arr[hi]*frac);
+  }
+  return out;
+}
+
 function computeHurst(candles){
   var closes=candles.map(function(x){return x.close;});
   var rets=[];
@@ -436,13 +464,17 @@ function stepOf(c){var n=c.length,d=[];for(var i=Math.max(1,n-20);i<n;i++)d.push
 
 function clearLines(arr){arr.forEach(function(pl){try{state.candleSeries.removePriceLine(pl);}catch(e){}});arr.length=0;}
 
-function matchFor(closes,W,H,mirror,useDTW){
+function matchFor(closes,W,H,mirror,useDTW,scale){
+  scale=scale||1;
   var n=closes.length;
-  if(n<W*3+H) return null;
+  var sW=Math.round(W*scale), sH=Math.round(H*scale);
+  if(n<sW*3+sH) return null;
   var cur=closes.slice(n-W,n),curN=norm(cur),matches=[];
-  var maxI=Math.min(n-W-H,n-2*W);
+  var maxI=Math.min(n-sW-sH,n-2*sW);
   for(var i=0;i<=maxI;i++){
-    var segN=norm(closes.slice(i,i+W));
+    var seg=closes.slice(i,i+sW);
+    var segR=resampleTo(seg,W);
+    var segN=norm(segR);
     var sim,sign=1;
     if(useDTW){ sim=Math.exp(-dtw(curN,segN)/W); }
     else {
@@ -456,21 +488,24 @@ function matchFor(closes,W,H,mirror,useDTW){
   var picked=[];
   for(var k=0;k<matches.length && picked.length<5;k++){
     var m=matches[k], ok=true;
-    for(var j=0;j<picked.length;j++){ if(Math.abs(m.i-picked[j].i)<W){ok=false;break;} }
+    for(var j=0;j<picked.length;j++){ if(Math.abs(m.i-picked[j].i)<sW){ok=false;break;} }
     if(ok) picked.push(m);
   }
   var top=picked.map(function(m){
-    var base=closes[m.i+W-1];
-    var end=closes[m.i+W-1+H];
+    var base=closes[m.i+sW-1];
+    var end=closes[m.i+sW-1+sH];
     return {i:m.i,c:m.c,move:((end-base)/base)*m.sign};
   });
-  var proj=new Array(H).fill(0);
+  var paths=[];
   top.forEach(function(m){
-    var base=closes[m.i+W-1];
-    for(var k2=1;k2<=H;k2++){ proj[k2-1]+=(((closes[m.i+W-1+k2]-base)/base)*m.sign)/top.length; }
+    var base=closes[m.i+sW-1], path=[];
+    for(var k2=1;k2<=sH;k2++) path.push(((closes[m.i+sW-1+k2]-base)/base)*m.sign);
+    paths.push(resampleTo(path,H));
   });
+  var proj=new Array(H).fill(0);
+  paths.forEach(function(p){ for(var k3=0;k3<H;k3++) proj[k3]+=p[k3]/paths.length; });
   var up=top.filter(function(m){return m.move>0;}).length;
-  return {top:top,proj:proj,bias:Math.round(up/top.length*100),finalMove:proj[H-1]*100};
+  return {top:top,proj:proj,paths:paths,bias:Math.round(up/top.length*100),finalMove:proj[H-1]*100};
 }
 
 function renderAll(){
@@ -504,7 +539,7 @@ function runMatcher(){
   var closes=c.map(function(x){return x.close;});
   var W=state.window,H=state.horizon;
   clearLines(state.projLines);
-  var res=matchFor(closes,W,H,state.mirror,state.useDTW);
+  var res=matchFor(closes,W,H,state.mirror,state.useDTW,state.scale);
   if(!res){ $('matchOut').innerHTML='<span class="err">البيانات قليلة لهذا الإعداد.</span>'; state.projSeries.setData([]); return; }
   var top=res.top, proj=res.proj, bias=res.bias, finalMove=res.finalMove;
   var n=closes.length, lastClose=closes[n-1], last=c[n-1];
@@ -513,12 +548,8 @@ function runMatcher(){
   for(var k=0;k<H;k++) pd.push({time:last.time+step*(k+1),value:lastClose*(1+proj[k])});
   state.projSeries.setData(pd);
   state.projLines.push(state.candleSeries.createPriceLine({price:lastClose*(1+proj[H-1]),color:'#f59e0b',lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dotted,axisLabelVisible:true,title:'المتوقع'}));
-  var paths=[], finals=[];
-  top.forEach(function(m){
-    var base=closes[m.i+W-1], arr=[];
-    for(var k2=1;k2<=H;k2++) arr.push(((closes[m.i+W-1+k2]-base)/base)*m.sign);
-    paths.push(arr); finals.push(arr[H-1]*100);
-  });
+  var paths=res.paths, finals=[];
+  paths.forEach(function(p){ finals.push(p[H-1]*100); });
   for(var f=0;f<5;f++){
     if(f<paths.length){
       var d=[{time:last.time,value:last.close}];
@@ -530,7 +561,7 @@ function runMatcher(){
   $('confVal').textContent=mn.toFixed(2)+'% / '+mx.toFixed(2)+'%';
   var markers=[];
   top.forEach(function(m){
-    var t=c[m.i+W-1].time;
+    var t=c[m.i+Math.round(W*state.scale)-1].time;
     markers.push({time:t,position:m.move>0?'belowBar':'aboveBar',color:m.move>0?'#22c55e':'#ef4444',shape:m.move>0?'arrowUp':'arrowDown',text:(m.move*100).toFixed(1)+'%'});
   });
   state.candleSeries.setMarkers(markers);
@@ -540,7 +571,7 @@ function runMatcher(){
   $('biasVal').innerHTML='<span class="badge '+cls+'">'+bias+'% '+dir+'</span>';
   $('moveVal').textContent=finalMove.toFixed(2)+'%';
   var rows='';
-  top.forEach(function(m,idx){ rows+='<div class="match-item">تطابق '+(idx+1)+': تشابه '+m.c.toFixed(2)+' — '+(m.move*100).toFixed(2)+'% — '+fmtTime(c[m.i+W-1].time)+'</div>'; });
+  top.forEach(function(m,idx){ rows+='<div class="match-item">تطابق '+(idx+1)+': تشابه '+m.c.toFixed(2)+' — '+(m.move*100).toFixed(2)+'% — '+fmtTime(c[m.i+Math.round(W*state.scale)-1].time)+'</div>'; });
   $('matchOut').innerHTML=rows;
   multiScale(closes,H);
   if(state.alerts && top[0].c>=state.alertTh){
@@ -552,7 +583,7 @@ function runMatcher(){
 function multiScale(closes,H){
   var ws=[10,20,30,40,50], out='', up=0, down=0, cnt=0;
   ws.forEach(function(W){
-    var r=matchFor(closes,W,H,state.mirror,state.useDTW);
+    var r=matchFor(closes,W,H,state.mirror,state.useDTW,state.scale);
     if(!r){ out+='<div class="ms-row"><span>W='+W+'</span><span class="muted">بيانات قليلة</span></div>'; return; }
     var d=r.finalMove>0?'صاعد':'هابط';
     if(r.finalMove>0) up++; else down++;
@@ -569,17 +600,18 @@ function backtest(){
   if(!c.length){ $('btOut').textContent='لا بيانات'; return; }
   var closes=c.map(function(x){return x.close;});
   var W=state.window,H=state.horizon,n=closes.length;
-  var start=W*3+H;
-  if(n<start+H+10){ $('btOut').textContent='بيانات قليلة للاختبار'; return; }
-  var step=Math.max(1,Math.floor(H/2));
+  var sW=Math.round(W*state.scale), sH=Math.round(H*state.scale);
+  var start=sW*3+sH;
+  if(n<start+sH+10){ $('btOut').textContent='بيانات قليلة للاختبار'; return; }
+  var step=Math.max(1,Math.floor(sH/2));
   var maxTests=state.useDTW?30:200;
   var tests=0,hits=0,sumAct=0,maxDD=0,equity=0,peak=0;
-  for(var t=n-1-H;t>=start && tests<maxTests;t-=step){
+  for(var t=n-1-sH;t>=start && tests<maxTests;t-=step){
     var sub=closes.slice(0,t+1);
-    var r=matchFor(sub,W,H,state.mirror,state.useDTW);
+    var r=matchFor(sub,W,H,state.mirror,state.useDTW,state.scale);
     if(!r) continue;
     var pred=r.finalMove>0?1:-1;
-    var act=closes[t+H]-closes[t];
+    var act=closes[t+sH]-closes[t];
     var actSign=act>0?1:-1;
     if(pred===actSign) hits++;
     tests++;
@@ -591,6 +623,24 @@ function backtest(){
   }
   if(tests===0){ $('btOut').textContent='لم يكتمل أي اختبار'; return; }
   $('btOut').innerHTML='اختبارات: '+tests+' — نسبة النجاح: '+(hits/tests*100).toFixed(1)+'% — متوسط الحركة: '+(sumAct/tests).toFixed(2)+'% — أقصى تراجع: '+maxDD.toFixed(2)+'%';
+}
+
+function monteCarlo(){
+  var c=state.candles;
+  if(!c.length){ $('mcOut').textContent='لا بيانات'; return; }
+  var closes=c.map(function(x){return x.close;});
+  var rets=[];
+  for(var i=1;i<closes.length;i++){ if(closes[i-1]>0) rets.push(closes[i]/closes[i-1]-1); }
+  if(rets.length<20){ $('mcOut').textContent='بيانات قليلة'; return; }
+  var H=state.horizon, M=200, finals=[];
+  for(var m=0;m<M;m++){
+    var v=1;
+    for(var k=0;k<H;k++){ var r=rets[Math.floor(Math.random()*rets.length)]; v*=1+r; }
+    finals.push((v-1)*100);
+  }
+  finals.sort(function(a,b){return a-b;});
+  var p5=finals[Math.floor(M*0.05)], p50=finals[Math.floor(M*0.5)], p95=finals[Math.floor(M*0.95)];
+  $('mcOut').innerHTML='5%: '+p5.toFixed(2)+'% — 50%: '+p50.toFixed(2)+'% — 95%: '+p95.toFixed(2)+'%';
 }
 
 function pushHistory(sim,bias,dir,move){
@@ -668,6 +718,7 @@ $('fetch').addEventListener('click',function(){ state.symbol=$('sym').value.trim
 $('go').addEventListener('click',function(){ runMatcher(); });
 $('ws').addEventListener('input',function(){ state.window=parseInt($('ws').value,10); $('wv').textContent=state.window; });
 $('hs').addEventListener('input',function(){ state.horizon=parseInt($('hs').value,10); $('hv').textContent=state.horizon; });
+$('scaleSel').addEventListener('change',function(){ state.scale=parseFloat($('scaleSel').value); runMatcher(); });
 $('csvGo').addEventListener('click',function(){
   var c=parseCSV($('csv').value);
   if(c.length<80){ setStatus('بيانات CSV قليلة',true); return; }
@@ -703,7 +754,7 @@ $('autoRef').addEventListener('change',function(){
   if(state.autoRef>0) state._timer=setInterval(loadData,state.autoRef);
 });
 $('expBtn').addEventListener('click',function(){
-  var data={symbol:state.symbol,tf:state.tf,W:state.window,H:state.horizon,hurst:$('hurstVal').textContent,sim:$('simVal').textContent,bias:$('biasVal').innerText,move:$('moveVal').textContent};
+  var data={symbol:state.symbol,tf:state.tf,W:state.window,H:state.horizon,scale:state.scale,hurst:$('hurstVal').textContent,sim:$('simVal').textContent,bias:$('biasVal').innerText,move:$('moveVal').textContent};
   var blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
   var a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='fractal-result.json'; a.click();
 });
@@ -715,6 +766,7 @@ $('rGo').addEventListener('click',function(){
   $('rOut').textContent='المخاطرة: '+riskAmt.toFixed(2)+' — حجم المركز: '+size.toFixed(4)+' وحدة';
 });
 $('btGo').addEventListener('click',backtest);
+$('mcGo').addEventListener('click',monteCarlo);
 
 try{
   var icon='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="96" fill="#0b1220"/><polyline points="40,380 120,300 200,340 280,180 360,240 440,90" fill="none" stroke="#3b82f6" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/></svg>');
@@ -724,6 +776,8 @@ try{
 
 try{ var hs=localStorage.getItem('fpm_hist'); if(hs) state.hist=JSON.parse(hs); }catch(e){}
 renderHist();
+
+if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(function(){}); }
 
 initChart();
 buildUI();
