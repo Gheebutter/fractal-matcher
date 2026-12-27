@@ -36,3 +36,356 @@
   .badge.down{background:rgba(239,68,68,.15);color:var(--red);}
   .badge.neutral{background:rgba(148,163,184,.15);color:var(--muted);}
   .row2{display:flex;gap:14px;flex-wrap:wrap;}
+  .row2>div{flex:1 1 100px;}
+  #chart{position:relative;width:100%;height:420px;}
+  .tip{position:absolute;display:none;z-index:10;background:rgba(17,26,46,.96);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:11px;line-height:1.7;pointer-events:none;min-width:150px;direction:rtl;}
+  .match-item{font-size:12px;color:var(--muted);border-top:1px solid var(--line);padding-top:6px;margin-top:6px;}
+  .err{color:var(--red);font-size:13px;}
+  details summary{cursor:pointer;font-size:13px;font-weight:500;}
+  details .body{margin-top:8px;}
+  .slider-row{display:flex;flex-direction:column;gap:2px;min-width:140px;}
+  .slider-row .val{font-size:12px;color:var(--fg);font-weight:600;}
+  input[type=range]{width:100%;accent-color:var(--blue);height:28px;}
+</style>
+</head>
+<body>
+
+<h1>مطابقة أنماط الفركتال</h1>
+<div class="sub">شارت احترافي + جلب تلقائي + هيرست + مطابقة أنماط.</div>
+
+<div class="card">
+  <div class="row">
+    <div style="flex:2 1 180px;">
+      <label>الرمز (Yahoo)</label>
+      <input type="text" id="sym" value="EURUSD=X">
+    </div>
+    <div style="flex:1 1 120px;">
+      <button id="fetch" class="primary" style="width:100%;">جلب البيانات</button>
+    </div>
+  </div>
+  <div class="chips" id="chips"></div>
+  <div class="tfrow" id="tfrow"></div>
+  <div id="status" class="muted" style="margin-top:8px;min-height:18px;"></div>
+</div>
+
+<div class="card" style="padding:8px;">
+  <div id="chart"><div id="tip" class="tip"></div></div>
+</div>
+
+<div class="card">
+  <div class="row2">
+    <div><div class="muted">هيرست H</div><div class="big" id="hurstVal">—</div><div><span id="hurstBadge" class="badge neutral"></span></div></div>
+    <div><div class="muted">أقوى تشابه</div><div class="big" id="simVal">—</div></div>
+    <div><div class="muted">الميل</div><div id="biasVal">—</div></div>
+    <div><div class="muted">الحركة المتوقعة</div><div class="big2" id="moveVal">—</div></div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="row">
+    <div class="slider-row"><label>طول النموذج <span class="val" id="wv">20</span></label><input type="range" id="ws" min="10" max="120" value="20"></div>
+    <div class="slider-row"><label>الأفق <span class="val" id="hv">40</span></label><input type="range" id="hs" min="5" max="200" value="40"></div>
+  </div>
+  <div class="btns" style="margin-top:8px;"><button id="go">إعادة التحليل</button></div>
+</div>
+
+<div class="card">
+  <div id="matchOut" class="result"><span class="muted">—</span></div>
+</div>
+
+<details class="card">
+  <summary>بديل: لصق CSV يدوياً</summary>
+  <div class="body">
+    <textarea id="csv" placeholder="date,open,high,low,close"></textarea>
+    <div class="btns" style="margin-top:8px;"><button id="csvGo">تحليل CSV</button></div>
+  </div>
+</details>
+
+<div class="muted" style="text-align:center;">أداة مطابقة أنماط — احتمال لا يقين. ليست نصيحة استثمارية.</div>
+
+<script src="https://unpkg.com/lightweight-charts@4.1.0/dist/lightweight-charts.standalone.production.js"></script>
+<script>
+(function(){
+'use strict';
+var $=function(id){return document.getElementById(id);};
+
+var TF={
+ '1m':{interval:'1m',range:'1d',factor:1},
+ '5m':{interval:'5m',range:'5d',factor:1},
+ '15m':{interval:'15m',range:'1mo',factor:1},
+ '30m':{interval:'30m',range:'1mo',factor:1},
+ '1h':{interval:'60m',range:'3mo',factor:1},
+ '4h':{interval:'60m',range:'2y',factor:4},
+ '1d':{interval:'1d',range:'2y',factor:1}
+};
+var CHIPS=['EURUSD=X','GBPUSD=X','USDJPY=X','GC=F','BTC-USD','ETH-USD'];
+
+var state={symbol:'EURUSD=X',tf:'1h',candles:[],window:20,horizon:40,chart:null,candleSeries:null,volSeries:null,projSeries:null,priceLines:[],projLines:[],timeIndex:{},el:null};
+
+function isNum(s){return typeof s==='string' && /^-?\d+(\.\d+)?$/.test(s.trim());}
+function fmtTime(t){var d=new Date(t*1000);var p=function(n){return n<10?'0'+n:''+n;};return d.getFullYear()+'/'+p(d.getMonth()+1)+'/'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes());}
+function setStatus(t,err){var el=$('status');el.textContent=t;el.style.color=err?'#ef4444':'#94a3b8';}
+
+function initChart(){
+  var el=$('chart'); state.el=el;
+  if(typeof LightweightCharts==='undefined'){ setStatus('تعذر تحميل مكتبة الشارت',true); return; }
+  state.chart=LightweightCharts.createChart(el,{
+    width:el.clientWidth, height:el.clientHeight,
+    layout:{background:{color:'#0b1220'},textColor:'#94a3b8'},
+    grid:{vertLines:{color:'#16223a'},horzLines:{color:'#16223a'}},
+    rightPriceScale:{borderColor:'#1f2b45'},
+    timeScale:{borderColor:'#1f2b45',timeVisible:true,secondsVisible:false},
+    crosshair:{mode:LightweightCharts.CrosshairMode.Normal}
+  });
+  state.candleSeries=state.chart.addCandlestickSeries({upColor:'#22c55e',downColor:'#ef4444',borderUpColor:'#22c55e',borderDownColor:'#ef4444',wickUpColor:'#22c55e',wickDownColor:'#ef4444'});
+  state.volSeries=state.chart.addHistogramSeries({priceFormat:{type:'volume'},priceScaleId:'',color:'#3b82f6'});
+  state.volSeries.priceScale().applyOptions({scaleMargins:{top:0.82,bottom:0}});
+  state.projSeries=state.chart.addLineSeries({color:'#f59e0b',lineWidth:2,lineStyle:LightweightCharts.LineStyle.Dashed,crosshairMarkerVisible:false});
+  state.chart.subscribeCrosshairMove(onCrosshair);
+  if(window.ResizeObserver){ new ResizeObserver(function(){ state.chart.applyOptions({width:el.clientWidth,height:el.clientHeight}); }).observe(el); }
+}
+
+function onCrosshair(param){
+  var tip=$('tip');
+  if(!param||!param.time||!param.point){ tip.style.display='none'; return; }
+  var d=param.seriesData.get(state.candleSeries);
+  if(!d){ tip.style.display='none'; return; }
+  var idx=state.timeIndex[param.time];
+  var prev=(idx!=null&&idx>0)?state.candles[idx-1].close:d.open;
+  var chg=d.close-prev; var chgPct=prev?(chg/prev*100):0;
+  var amp=d.open?((d.high-d.low)/d.open*100):0;
+  var vol=(idx!=null&&state.candles[idx])?state.candles[idx].volume:0;
+  var col=chg>=0?'#22c55e':'#ef4444';
+  tip.innerHTML='<div style="font-weight:600;margin-bottom:4px;">'+fmtTime(param.time)+'</div>'+
+    '<div>فتح: '+d.open.toFixed(4)+'</div><div>أعلى: '+d.high.toFixed(4)+'</div><div>أدنى: '+d.low.toFixed(4)+'</div>'+
+    '<div>إغلاق: '+d.close.toFixed(4)+'</div>'+
+    '<div>التغير: <span style="color:'+col+'">'+(chg>=0?'+':'')+chg.toFixed(4)+' ('+(chgPct>=0?'+':'')+chgPct.toFixed(2)+'%)</span></div>'+
+    '<div>المدى: '+amp.toFixed(2)+'%</div>'+
+    '<div>الحجم: '+(vol?vol.toFixed(0):'—')+'</div>';
+  tip.style.display='block';
+  var w=tip.offsetWidth,h=tip.offsetHeight;
+  var left=param.point.x+14; if(left+w>state.el.clientWidth) left=param.point.x-w-14;
+  var top=param.point.y+14; if(top+h>state.el.clientHeight) top=param.point.y-h-14;
+  tip.style.left=Math.max(4,left)+'px'; tip.style.top=Math.max(4,top)+'px';
+}
+
+function fetchJSON(url,timeout){
+  return new Promise(function(resolve,reject){
+    var ctrl=new AbortController();
+    var t=setTimeout(function(){ctrl.abort();},timeout||20000);
+    fetch(url,{signal:ctrl.signal}).then(function(r){
+      clearTimeout(t);
+      if(!r.ok) throw new Error('HTTP '+r.status);
+      return r.text();
+    }).then(function(txt){
+      try{ resolve(JSON.parse(txt)); }catch(e){ reject(new Error('bad json')); }
+    }).catch(function(e){ clearTimeout(t); reject(e); });
+  });
+}
+
+function fetchYahoo(symbol,interval,range){
+  var base='https://query1.finance.yahoo.com/v8/finance/chart/'+encodeURIComponent(symbol)+'?interval='+interval+'&range='+range+'&includePrePost=false';
+  var enc=encodeURIComponent(base);
+  var urls=[
+    'https://api.allorigins.win/raw?url='+enc,
+    base,
+    'https://api.allorigins.win/get?url='+enc
+  ];
+  var i=0;
+  function next(){
+    if(i>=urls.length) return Promise.reject(new Error('تعذر الاتصال بمصدر البيانات'));
+    var u=urls[i++];
+    return fetchJSON(u).then(function(j){
+      if(j && typeof j.contents==='string'){
+        try{ j=JSON.parse(j.contents); }catch(e){ return next(); }
+      }
+      var res=j&&j.chart&&j.chart.result&&j.chart.result[0];
+      if(res&&res.timestamp&&res.indicators&&res.indicators.quote&&res.indicators.quote[0]) return res;
+      return next();
+    }).catch(function(){ return next(); });
+  }
+  return next();
+}
+
+function parseYahoo(res){
+  var ts=res.timestamp, q=res.indicators.quote[0], out=[];
+  for(var i=0;i<ts.length;i++){
+    var o=q.open[i],h=q.high[i],l=q.low[i],c=q.close[i];
+    if(o==null||h==null||l==null||c==null) continue;
+    out.push({time:ts[i],open:o,high:h,low:l,close:c,volume:(q.volume&&q.volume[i])?q.volume[i]:0});
+  }
+  return out;
+}
+
+function resample(candles,factor){
+  var out=[];
+  for(var i=0;i<candles.length;i+=factor){
+    var grp=candles.slice(i,i+factor);
+    if(!grp.length) continue;
+    var o=grp[0].open,c=grp[grp.length-1].close,h=-Infinity,l=Infinity,v=0;
+    for(var j=0;j<grp.length;j++){ if(grp[j].high>h)h=grp[j].high; if(grp[j].low<l)l=grp[j].low; v+=grp[j].volume||0; }
+    out.push({time:grp[0].time,open:o,high:h,low:l,close:c,volume:v});
+  }
+  return out;
+}
+
+function computeHurst(candles){
+  var closes=candles.map(function(x){return x.close;});
+  var rets=[];
+  for(var i=1;i<closes.length;i++){ if(closes[i-1]>0&&closes[i]>0) rets.push(Math.log(closes[i]/closes[i-1])); }
+  var n=rets.length; if(n<100) return null;
+  var sizes=[],s=16;
+  while(s<=n/2){ sizes.push(Math.floor(s)); s=Math.floor(s*1.5); }
+  var xs=[],ys=[];
+  for(var k=0;k<sizes.length;k++){
+    var size=sizes[k], rsVals=[];
+    for(var start=0;start+size<=n;start+=size){
+      var seg=rets.slice(start,start+size), mean=0;
+      for(var a=0;a<size;a++) mean+=seg[a]; mean/=size;
+      var cum=0,min=Infinity,max=-Infinity,vsum=0;
+      for(var b=0;b<size;b++){ var d=seg[b]-mean; cum+=d; if(cum<min)min=cum; if(cum>max)max=cum; vsum+=d*d; }
+      var sd=Math.sqrt(vsum/size);
+      if(sd>0) rsVals.push((max-min)/sd);
+    }
+    if(rsVals.length){ var avg=0; for(var c2=0;c2<rsVals.length;c2++) avg+=rsVals[c2]; avg/=rsVals.length; xs.push(Math.log(size)); ys.push(Math.log(avg)); }
+  }
+  if(xs.length<2) return null;
+  var m=xs.length,sx=0,sy=0,sxx=0,sxy=0;
+  for(var i2=0;i2<m;i2++){ sx+=xs[i2]; sy+=ys[i2]; sxx+=xs[i2]*xs[i2]; sxy+=xs[i2]*ys[i2]; }
+  return (m*sxy-sx*sy)/(m*sxx-sx*sx);
+}
+
+function norm(a){var m=0,i;for(i=0;i<a.length;i++)m+=a[i];m/=a.length;var v=0;for(i=0;i<a.length;i++){var d=a[i]-m;v+=d*d;}v/=a.length;var sd=Math.sqrt(v)||1;return a.map(function(x){return (x-m)/sd;});}
+function corr(a,b){var s=0;for(var i=0;i<a.length;i++)s+=a[i]*b[i];return s/a.length;}
+
+function stepOf(c){var n=c.length,d=[];for(var i=Math.max(1,n-20);i<n;i++)d.push(c[i].time-c[i-1].time);d.sort(function(a,b){return a-b;});return d[Math.floor(d.length/2)]||60;}
+
+function clearLines(arr){arr.forEach(function(pl){try{state.candleSeries.removePriceLine(pl);}catch(e){}});arr.length=0;}
+
+function renderAll(){
+  var c=state.candles;
+  state.candleSeries.setData(c.map(function(x){return {time:x.time,open:x.open,high:x.high,low:x.low,close:x.close};}));
+  state.volSeries.setData(c.map(function(x){return {time:x.time,value:x.volume||0,color:x.close>=x.open?'rgba(34,197,94,0.35)':'rgba(239,68,68,0.35)'};}));
+  clearLines(state.priceLines); clearLines(state.projLines);
+  var last=c[c.length-1];
+  state.priceLines.push(state.candleSeries.createPriceLine({price:last.close,color:'#22d3ee',lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dashed,axisLabelVisible:true,title:'الحالي'}));
+  var h=computeHurst(c);
+  var hv=$('hurstVal'),hb=$('hurstBadge');
+  if(h==null){hv.textContent='—';hb.textContent='';}
+  else{hv.textContent=h.toFixed(2);if(h>0.55){hb.textContent='استمراري';hb.className='badge up';}else if(h<0.45){hb.textContent='ارتدادي';hb.className='badge down';}else{hb.textContent='عشوائي';hb.className='badge neutral';}}
+  runMatcher();
+  state.chart.timeScale().fitContent();
+}
+
+function runMatcher(){
+  var c=state.candles;
+  if(!c.length) return;
+  var closes=c.map(function(x){return x.close;});
+  var W=state.window,H=state.horizon,n=closes.length;
+  clearLines(state.projLines);
+  if(n<W*3+H){ $('matchOut').innerHTML='<span class="err">البيانات قليلة لهذا الإعداد.</span>'; state.projSeries.setData([]); return; }
+  var cur=closes.slice(n-W,n),curN=norm(cur),matches=[];
+  var maxI=Math.min(n-W-H,n-2*W);
+  for(var i=0;i<=maxI;i++){ matches.push({i:i,c:corr(curN,norm(closes.slice(i,i+W)))}); }
+  matches.sort(function(a,b){return b.c-a.c;});
+  var top=matches.slice(0,5).map(function(m){var base=closes[m.i+W-1];var end=closes[m.i+W-1+H];return {i:m.i,c:m.c,move:(end-base)/base};});
+  var proj=new Array(H).fill(0);
+  top.forEach(function(m){var base=closes[m.i+W-1];for(var k=1;k<=H;k++){proj[k-1]+=((closes[m.i+W-1+k]-base)/base)/top.length;}});
+  var lastClose=closes[n-1];
+  var projPrices=proj.map(function(r){return lastClose*(1+r);});
+  var finalMove=proj[H-1]*100;
+  var up=top.filter(function(m){return m.move>0;}).length;
+  var bias=Math.round(up/top.length*100);
+  var dir=finalMove>0?'صاعد':'هابط';
+  var cls=finalMove>0?'up':'down';
+  var step=stepOf(c),last=c[n-1];
+  var pd=[{time:last.time,value:last.close}];
+  for(var k2=0;k2<H;k2++) pd.push({time:last.time+step*(k2+1),value:projPrices[k2]});
+  state.projSeries.setData(pd);
+  state.projLines.push(state.candleSeries.createPriceLine({price:projPrices[H-1],color:'#f59e0b',lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dotted,axisLabelVisible:true,title:'المتوقع'}));
+  $('simVal').textContent=top[0].c.toFixed(2);
+  $('biasVal').innerHTML='<span class="badge '+cls+'">'+bias+'% '+dir+'</span>';
+  $('moveVal').textContent=finalMove.toFixed(2)+'%';
+  var rows='';
+  top.forEach(function(m,idx){ rows+='<div class="match-item">تطابق '+(idx+1)+': تشابه '+m.c.toFixed(2)+' — '+(m.move*100).toFixed(2)+'% — '+fmtTime(c[m.i+W-1].time)+'</div>'; });
+  $('matchOut').innerHTML=rows;
+}
+
+function loadData(){
+  var cfg=TF[state.tf];
+  setStatus('جارٍ جلب البيانات...');
+  fetchYahoo(state.symbol,cfg.interval,cfg.range).then(function(res){
+    var candles=parseYahoo(res);
+    if(cfg.factor>1) candles=resample(candles,cfg.factor);
+    if(candles.length<80) throw new Error('بيانات قليلة');
+    state.candles=candles;
+    state.timeIndex={};
+    for(var i=0;i<candles.length;i++) state.timeIndex[candles[i].time]=i;
+    renderAll();
+    setStatus('تم — '+candles.length+' شمعة');
+  }).catch(function(e){
+    setStatus('تعذر الجلب: '+(e&&e.message?e.message:'خطأ')+' — افتح الموقع المنشور (github.io) وليس المعاينة',true);
+  });
+}
+
+function parseCSV(text){
+  var lines=text.trim().split(/\r?\n/),out=[],lastT=0;
+  for(var k=0;k<lines.length;k++){
+    var line=lines[k].trim(); if(!line) continue;
+    var parts=line.split(/[;,\t]/).map(function(s){return s.trim().replace(/^"|"$/g,'');});
+    var nums=[],dateStr=null;
+    for(var j=0;j<parts.length;j++){ if(isNum(parts[j])) nums.push(parseFloat(parts[j])); else if(!dateStr&&parts[j].length>=6) dateStr=parts[j]; }
+    if(!nums.length) continue;
+    var t;
+    if(dateStr){ var d=Date.parse(dateStr.replace(' ','T')); t=isNaN(d)?lastT+60:Math.floor(d/1000); } else { t=lastT+60; }
+    lastT=t;
+    var o,h,l,cl;
+    if(nums.length>=4){o=nums[0];h=nums[1];l=nums[2];cl=nums[3];} else {o=h=l=cl=nums[0];}
+    out.push({time:t,open:o,high:h,low:l,close:cl,volume:0});
+  }
+  return out;
+}
+
+function buildUI(){
+  var chips=$('chips');
+  CHIPS.forEach(function(s){
+    var b=document.createElement('button'); b.className='chip'; b.textContent=s;
+    b.addEventListener('click',function(){ $('sym').value=s; state.symbol=s; markChips(); loadData(); });
+    chips.appendChild(b);
+  });
+  var tfrow=$('tfrow');
+  Object.keys(TF).forEach(function(k){
+    var b=document.createElement('button'); b.className='tf'; b.textContent=k;
+    b.addEventListener('click',function(){ state.tf=k; markTF(); loadData(); });
+    tfrow.appendChild(b);
+  });
+  markChips(); markTF();
+}
+function markChips(){ var arr=$('chips').children; for(var i=0;i<arr.length;i++){ arr[i].className='chip'+(arr[i].textContent===state.symbol?' active':''); } }
+function markTF(){ var arr=$('tfrow').children; for(var i=0;i<arr.length;i++){ arr[i].className='tf'+(arr[i].textContent===state.tf?' active':''); } }
+
+$('fetch').addEventListener('click',function(){ state.symbol=$('sym').value.trim()||'EURUSD=X'; markChips(); loadData(); });
+$('go').addEventListener('click',function(){ runMatcher(); });
+$('ws').addEventListener('input',function(){ state.window=parseInt($('ws').value,10); $('wv').textContent=state.window; });
+$('hs').addEventListener('input',function(){ state.horizon=parseInt($('hs').value,10); $('hv').textContent=state.horizon; });
+$('csvGo').addEventListener('click',function(){
+  var c=parseCSV($('csv').value);
+  if(c.length<80){ setStatus('بيانات CSV قليلة',true); return; }
+  state.candles=c; state.timeIndex={};
+  for(var i=0;i<c.length;i++) state.timeIndex[c[i].time]=i;
+  renderAll(); setStatus('تم تحليل CSV — '+c.length+' شمعة');
+});
+
+try{
+  var icon='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="96" fill="#0b1220"/><polyline points="40,380 120,300 200,340 280,180 360,240 440,90" fill="none" stroke="#3b82f6" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/></svg>');
+  var manifest={name:'مطابقة أنماط الفركتال',short_name:'فركتال',start_url:'.',display:'standalone',background_color:'#0b1220',theme_color:'#0b1220',icons:[{src:icon,sizes:'512x512',type:'image/svg+xml'}]};
+  var link=document.createElement('link'); link.rel='manifest'; link.href='data:application/manifest+json,'+encodeURIComponent(JSON.stringify(manifest)); document.head.appendChild(link);
+}catch(e){}
+
+initChart();
+buildUI();
+loadData();
+})();
+</script>
+</body>
+</html>
