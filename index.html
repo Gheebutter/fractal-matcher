@@ -52,6 +52,7 @@
   input[type=range]{width:100%;accent-color:var(--blue);height:28px;}
   .ms-row{display:flex;justify-content:space-between;font-size:12px;border-top:1px solid var(--line);padding:4px 0;}
   .hist-item{font-size:12px;color:var(--muted);border-top:1px solid var(--line);padding:4px 0;}
+  #candleCount{position:absolute;top:6px;left:6px;z-index:5;font-size:11px;color:#94a3b8;background:rgba(17,26,46,.8);padding:2px 6px;border-radius:6px;}
 </style>
 </head>
 <body>
@@ -75,7 +76,7 @@
 </div>
 
 <div class="card" style="padding:8px;">
-  <div id="chart"><div id="tip" class="tip"></div></div>
+  <div id="chart"><div id="tip" class="tip"></div><div id="candleCount">—</div></div>
 </div>
 
 <div class="card">
@@ -94,8 +95,8 @@
 
 <div class="card">
   <div class="row">
-    <div class="slider-row"><label>طول النموذج <span class="val" id="wv">20</span></label><input type="range" id="ws" min="10" max="120" value="20"></div>
-    <div class="slider-row"><label>الأفق <span class="val" id="hv">40</span></label><input type="range" id="hs" min="5" max="200" value="40"></div>
+    <div class="slider-row"><label>طول النموذج <span class="val" id="wv">20</span></label><input type="range" id="ws" min="10" max="180" value="20"></div>
+    <div class="slider-row"><label>الأفق <span class="val" id="hv">40</span></label><input type="range" id="hs" min="5" max="260" value="40"></div>
   </div>
   <div class="row" style="margin-top:8px;">
     <div class="slider-row"><label>مقياس المطابقة</label>
@@ -122,6 +123,7 @@
     <button class="chip" id="tLang">EN</button>
     <button class="chip" id="tLine">خط أفقي</button>
     <button class="chip" id="tClear">مسح الرسم</button>
+    <button class="chip" id="tOverlay">عرض النموذج على التطابقات</button>
   </div>
   <div class="row" style="margin-top:8px;">
     <div class="slider-row"><label>تحديث تلقائي</label>
@@ -219,8 +221,9 @@ var TF={
  '1d':{interval:'1d',range:'10y',factor:1,bin:'1d'}
 };
 var CHIPS=['EURUSD=X','GBPUSD=X','USDJPY=X','GC=F','BTC-USD','ETH-USD'];
+var OVERLAY_COLORS=['#f472b6','#38bdf8','#a3e635','#fb923c','#c084fc'];
 
-var state={symbol:'EURUSD=X',tf:'1h',candles:[],window:20,horizon:40,scale:1,chart:null,candleSeries:null,volSeries:null,projSeries:null,fanSeries:[],ema20:null,ema50:null,bbUp:null,bbLo:null,priceLines:[],projLines:[],drawLines:[],timeIndex:{},el:null,ema20On:false,ema50On:false,bbOn:false,mirror:false,useDTW:false,alerts:false,alertTh:0.9,theme:'dark',autoRef:0,hist:[],lang:'ar',drawMode:false,worker:null};
+var state={symbol:'EURUSD=X',tf:'1h',candles:[],window:20,horizon:40,scale:1,chart:null,candleSeries:null,volSeries:null,projSeries:null,fanSeries:[],overlaySeries:[],ema20:null,ema50:null,bbUp:null,bbLo:null,priceLines:[],projLines:[],drawLines:[],timeIndex:{},el:null,ema20On:false,ema50On:false,bbOn:false,mirror:false,useDTW:false,alerts:false,alertTh:0.9,theme:'dark',autoRef:0,hist:[],lang:'ar',drawMode:false,overlay:false,worker:null};
 
 function isNum(s){return typeof s==='string' && /^-?\d+(\.\d+)?$/.test(s.trim());}
 function fmtTime(t){var d=new Date(t*1000);var p=function(n){return n<10?'0'+n:''+n;};return d.getFullYear()+'/'+p(d.getMonth()+1)+'/'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes());}
@@ -249,6 +252,10 @@ function initChart(){
   for(var i=0;i<5;i++){
     state.fanSeries.push(state.chart.addLineSeries({color:'rgba(245,158,11,0.22)',lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dotted,crosshairMarkerVisible:false}));
   }
+  state.overlaySeries=[];
+  for(var j=0;j<5;j++){
+    state.overlaySeries.push(state.chart.addLineSeries({color:OVERLAY_COLORS[j],lineWidth:2,visible:false,crosshairMarkerVisible:false}));
+  }
   state.chart.subscribeCrosshairMove(onCrosshair);
   state.chart.subscribeClick(onChartClick);
   if(window.ResizeObserver){ new ResizeObserver(function(){ state.chart.applyOptions({width:el.clientWidth,height:el.clientHeight}); }).observe(el); }
@@ -274,6 +281,7 @@ function onCrosshair(param){
   var vol=(idx!=null&&state.candles[idx])?state.candles[idx].volume:0;
   var col=chg>=0?'#22c55e':'#ef4444';
   tip.innerHTML='<div style="font-weight:600;margin-bottom:4px;">'+fmtTime(param.time)+'</div>'+
+    '<div>رقم الشمعة: '+((idx!=null)?(idx+1):'—')+'</div>'+
     '<div>فتح: '+d.open.toFixed(4)+'</div><div>أعلى: '+d.high.toFixed(4)+'</div><div>أدنى: '+d.low.toFixed(4)+'</div>'+
     '<div>إغلاق: '+d.close.toFixed(4)+'</div>'+
     '<div>التغير: <span style="color:'+col+'">'+(chg>=0?'+':'')+chg.toFixed(4)+' ('+(chgPct>=0?'+':'')+chgPct.toFixed(2)+'%)</span></div>'+
@@ -584,8 +592,37 @@ function renderAll(){
   var vp=volumeProfile(c,24);
   if(vp){ $('vpOut').textContent='POC: '+vp.poc.toFixed(4)+' — VAH: '+vp.vah.toFixed(4)+' — VAL: '+vp.val.toFixed(4); }
   else $('vpOut').textContent='—';
+  $('candleCount').textContent='الشموع: '+c.length;
   runMatcher();
   state.chart.timeScale().fitContent();
+}
+
+function drawOverlay(c,top,W){
+  var n=c.length;
+  var sW=Math.round(W*state.scale);
+  if(!state.overlay){ for(var z=0;z<5;z++){ state.overlaySeries[z].setData([]); state.overlaySeries[z].applyOptions({visible:false}); } return; }
+  var curCloses=c.slice(n-W,n).map(function(x){return x.close;});
+  var cmin=Math.min.apply(null,curCloses), cmax=Math.max.apply(null,curCloses);
+  var pat=resampleTo(curCloses,sW);
+  for(var o=0;o<5;o++){
+    if(o<top.length){
+      var m=top[o];
+      var seg=c.slice(m.i,m.i+sW);
+      var mn=Infinity,mx=-Infinity;
+      for(var q=0;q<seg.length;q++){ if(seg[q].low<mn)mn=seg[q].low; if(seg[q].high>mx)mx=seg[q].high; }
+      var data=[];
+      for(var q2=0;q2<sW;q2++){
+        var t=(pat[q2]-cmin)/((cmax-cmin)||1);
+        data.push({time:c[m.i+q2].time,value:mn+t*(mx-mn)});
+      }
+      state.overlaySeries[o].setData(data);
+      state.overlaySeries[o].setMarkers([{time:c[m.i+sW-1].time,position:'aboveBar',color:OVERLAY_COLORS[o],shape:'circle',text:m.c.toFixed(2)}]);
+      state.overlaySeries[o].applyOptions({visible:true});
+    } else {
+      state.overlaySeries[o].setData([]);
+      state.overlaySeries[o].applyOptions({visible:false});
+    }
+  }
 }
 
 function applyMatch(res){
@@ -628,6 +665,7 @@ function applyMatch(res){
   var rows='';
   top.forEach(function(m,idx){ rows+='<div class="match-item">تطابق '+(idx+1)+': تشابه '+m.c.toFixed(2)+' — '+(m.move*100).toFixed(2)+'% — '+fmtTime(c[m.i+Math.round(W*state.scale)-1].time)+'</div>'; });
   $('matchOut').innerHTML=rows;
+  drawOverlay(c,top,W);
   multiScale(closes,H);
   if(state.alerts && top[0].c>=state.alertTh){
     try{ if(Notification.permission==='granted') new Notification('تشابه قوي: '+top[0].c.toFixed(2),{body:state.symbol+' — '+dir+' '+finalMove.toFixed(2)+'%'}); }catch(e){}
@@ -786,6 +824,7 @@ var i18n={
  'ملء الشاشة':'Fullscreen',
  'خط أفقي':'Horizontal line',
  'مسح الرسم':'Clear drawings',
+ 'عرض النموذج على التطابقات':'Show pattern on matches',
  'تحديث تلقائي':'Auto refresh',
  'إيقاف':'Off',
  'دقيقة':'1 min',
@@ -903,6 +942,7 @@ $('tLang').addEventListener('click',function(){
 });
 $('tLine').addEventListener('click',function(){ state.drawMode=!state.drawMode; this.classList.toggle('active',state.drawMode); });
 $('tClear').addEventListener('click',function(){ clearLines(state.drawLines); });
+$('tOverlay').addEventListener('click',function(){ state.overlay=!state.overlay; this.classList.toggle('active',state.overlay); runMatcher(); });
 $('autoRef').addEventListener('change',function(){
   state.autoRef=parseInt($('autoRef').value,10);
   if(state._timer) clearInterval(state._timer);
