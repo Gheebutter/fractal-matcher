@@ -225,7 +225,7 @@ var TF={
 var CHIPS=['EURUSD=X','GBPUSD=X','USDJPY=X','USDCHF=X','AUDUSD=X','USDCAD=X','NZDUSD=X','EURGBP=X','EURJPY=X','GBPJPY=X','AUDJPY=X','GC=F','BTC-USD','ETH-USD'];
 var OVERLAY_COLORS=['#f472b6','#38bdf8','#a3e635','#fb923c','#c084fc'];
 
-var state={symbol:'EURUSD=X',tf:'1h',candles:[],window:20,horizon:40,scale:1,chart:null,candleSeries:null,volSeries:null,projSeries:null,fanSeries:[],overlaySeries:[],measureSeries:null,ema20:null,ema50:null,bbUp:null,bbLo:null,priceLines:[],projLines:[],drawLines:[],timeIndex:{},el:null,ema20On:false,ema50On:false,bbOn:false,mirror:false,useDTW:false,alerts:false,alertTh:0.9,theme:'dark',autoRef:0,hist:[],lang:'ar',drawMode:false,overlay:false,measureMode:false,measureP1:null,worker:null};
+var state={symbol:'EURUSD=X',tf:'1h',candles:[],window:20,horizon:40,scale:1,chart:null,candleSeries:null,volSeries:null,projSeries:null,fanSeries:[],overlaySeries:[],measureSeries:null,ema20:null,ema50:null,bbUp:null,bbLo:null,priceLines:[],projLines:[],drawLines:[],timeIndex:{},el:null,ema20On:false,ema50On:false,bbOn:false,mirror:false,useDTW:false,alerts:false,alertTh:0.9,theme:'dark',autoRef:0,hist:[],lang:'ar',drawMode:false,overlay:false,measureMode:false,measureP1:null,measureDone:false,worker:null};
 
 function isNum(s){return typeof s==='string' && /^-?\d+(\.\d+)?$/.test(s.trim());}
 function fmtTime(t){var d=new Date(t*1000);var p=function(n){return n<10?'0'+n:''+n;};return d.getFullYear()+'/'+p(d.getMonth()+1)+'/'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes());}
@@ -269,6 +269,14 @@ function onChartClick(param){
   if(state.measureMode && param.time){
     var price=state.candleSeries.coordinateToPrice(param.point.y);
     if(price==null) return;
+    if(state.measureDone){
+      state.measureSeries.setData([]);
+      state.measureSeries.applyOptions({visible:false});
+      $('measureLabel').style.display='none';
+      state.measureDone=false;
+      state.measureP1=null;
+      return;
+    }
     if(!state.measureP1){
       state.measureP1={time:param.time,price:price,idx:state.timeIndex[param.time]};
       state.measureSeries.setData([{time:param.time,value:price}]);
@@ -281,14 +289,13 @@ function onChartClick(param){
       var dt=Math.abs(p2.time-state.measureP1.time);
       var days=Math.floor(dt/86400), hours=Math.floor((dt%86400)/3600), mins=Math.floor((dt%3600)/60);
       var dur=(days?days+'ي ':'')+(hours?hours+'س ':'')+(mins?mins+'د':'');
-      var chg=(p2.price-state.measureP1.price)/state.measureP1.price*100;
-      var dist=Math.abs(p2.price-state.measureP1.price);
-      $('measureLabel').textContent=bars+' شمعة ('+dur+') — التغير: '+chg.toFixed(2)+'% — المسافة: '+dist.toFixed(5);
+      $('measureLabel').textContent=bars+' شمعة ('+dur+')';
       $('measureLabel').style.display='block';
       var x=state.chart.timeScale().timeToCoordinate(p2.time);
       var y=state.candleSeries.priceToCoordinate(p2.price);
-      if(x!=null&&y!=null){ $('measureLabel').style.left=Math.max(4,Math.min(x+10,state.el.clientWidth-180))+'px'; $('measureLabel').style.top=Math.max(4,y-30)+'px'; }
+      if(x!=null&&y!=null){ $('measureLabel').style.left=Math.max(4,Math.min(x+10,state.el.clientWidth-140))+'px'; $('measureLabel').style.top=Math.max(4,y-30)+'px'; }
       state.measureP1=null;
+      state.measureDone=true;
     }
     return;
   }
@@ -978,7 +985,7 @@ $('tOverlay').addEventListener('click',function(){ state.overlay=!state.overlay;
 $('tMeasure').addEventListener('click',function(){
   state.measureMode=!state.measureMode;
   this.classList.toggle('active',state.measureMode);
-  if(!state.measureMode){ state.measureP1=null; $('measureLabel').style.display='none'; }
+  if(!state.measureMode){ state.measureP1=null; state.measureDone=false; $('measureLabel').style.display='none'; state.measureSeries.setData([]); state.measureSeries.applyOptions({visible:false}); }
 });
 $('autoRef').addEventListener('change',function(){
   state.autoRef=parseInt($('autoRef').value,10);
